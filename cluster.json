@@ -1,0 +1,8 @@
+{
+  "nodes": {
+    "A": { "port": 7001 },
+    "B": { "port": 7002 },
+    "C": { "port": 7003 }
+  },
+  "syncIntervalMs": 1000
+}

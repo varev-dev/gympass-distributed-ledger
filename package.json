@@ -1,0 +1,16 @@
+{
+  "name": "gympass-ledger",
+  "version": "1.0.0",
+  "description": "GymPass Ledger – cyfrowe karnety na siłownię (ścieżka A: 3 własne węzły, podpisy Ed25519, deterministyczna zbieżność)",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "reset": "node bin/cluster.js reset",
+    "start": "node bin/cluster.js start",
+    "stop": "node bin/cluster.js stop",
+    "status": "node bin/cluster.js status",
+    "test": "node test/e2e.js",
+    "verify": "node verifier/verify.js"
+  }
+}
