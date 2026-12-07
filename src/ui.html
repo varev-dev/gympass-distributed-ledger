@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>GymPass Ledger – node</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 24px; color: #1d1d1f; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  .meta { color: #555; margin-bottom: 16px; font-family: ui-monospace, monospace; font-size: 12px; }
+  table { border-collapse: collapse; margin: 8px 0 20px; }
+  th, td { border-bottom: 1px solid #ddd; padding: 4px 10px; text-align: left; font-family: ui-monospace, monospace; font-size: 12px; }
+  th { background: #f4f4f5; }
+  tr.sel { background: #eef4ff; } tr[data-id] { cursor: pointer; }
+  .ACTIVE { color: #0a7a2f; font-weight: 600; } .REDEEMED { color: #8a5a00; font-weight: 600; }
+  .warn { color: #b42318; }
+</style>
+</head>
+<body>
+<h1 id="title">Node</h1>
+<div class="meta" id="meta"></div>
+<h3>Karnety (assets)</h3>
+<table id="assets"><thead><tr><th>label</th><th>uuid</th><th>owner</th><th>status</th><th>seq</th><th>head</th></tr></thead><tbody></tbody></table>
+<h3 id="htitle">History (click an asset)</h3>
+<table id="hist"><thead><tr><th>seq</th><th>type</th><th>from</th><th>to</th><th>opId</th><th>signed by</th></tr></thead><tbody></tbody></table>
+<div id="conf"></div>
+<h3>Users</h3>
+<table id="users"><thead><tr><th>name</th><th>public key</th></tr></thead><tbody></tbody></table>
+<script>
+let sel = null;
+const esc = (s) => String(s ?? '-').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+async function j(p) { const r = await fetch(p); return r.json(); }
+async function tick() {
+  try {
+    const [s, assets, users] = await Promise.all([j('/api/status'), j('/api/assets'), j('/api/users')]);
+    document.getElementById('title').textContent = `GymPass Ledger – node ${s.node} (:${s.port})`;
+    document.title = `GymPass – node ${s.node}`;
+    document.getElementById('meta').innerHTML =
+      `mode=${s.mode} · ops=${s.ops} · stateHash=${s.stateHash.slice(0, 16)} · peers: ${Object.entries(s.peers).map(([k, v]) => `${k}=${v}`).join(' ')}` +
+      (s.blocked.length ? ` · <span class="warn">PARTITIONED from ${s.blocked}</span>` : '');
+    document.querySelector('#assets tbody').innerHTML = assets.map((a) =>
+      `<tr data-id="${a.id}" class="${a.id === sel ? 'sel' : ''}"><td>${esc(a.label)}</td><td>${a.id}</td><td>${esc(a.ownerName)}</td><td class="${a.status}">${a.status}</td><td>${a.seq}</td><td>${a.head.slice(0, 12)}</td></tr>`).join('');
+    document.querySelectorAll('#assets tr[data-id]').forEach((tr) => (tr.onclick = () => { sel = tr.dataset.id; tick(); }));
+    document.querySelector('#users tbody').innerHTML = users.map((u) => `<tr><td>${esc(u.name)}</td><td>${u.publicKey}</td></tr>`).join('');
+    if (sel) {
+      const a = await j('/api/assets/' + sel);
+      document.getElementById('htitle').textContent = `History of ${a.label ?? a.id}`;
+      document.querySelector('#hist tbody').innerHTML = a.history.map((h) =>
+        `<tr><td>${h.seq}</td><td>${h.type}</td><td>${esc(h.fromName)}</td><td>${esc(h.toName)}</td><td>${h.opId}</td><td>${esc(h.signerName)}</td></tr>`).join('');
+      document.getElementById('conf').innerHTML = a.conflicts.length
+        ? '<b class="warn">Conflicting operations not in canonical state:</b><br>' + a.conflicts.map((c) => `${c.opId.slice(0, 16)} ${c.type} → ${esc(c.to)}: ${esc(c.reason)}`).join('<br>') : '';
+    }
+  } catch (e) { document.getElementById('meta').innerHTML = '<span class="warn">node unreachable</span>'; }
+}
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>
