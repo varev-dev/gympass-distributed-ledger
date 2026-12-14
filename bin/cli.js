@@ -170,7 +170,45 @@ switch (cmd) {
     const results = await Promise.all(jobs.map((j) => http(j.n, '/api/ops', j.op).then((r) => r.data, (e) => ({ result: 'FAILED', reason: e.message, node: j.n }))));
     if (JSON_OUT) { console.log(JSON.stringify(results)); break; }
     jobs.forEach((j, i) => { process.stdout.write(`${j.file} @ ${j.n}: `); printResult(results[i]); });
-    console.log(C.d('(local answers; canonical outcome is decided after sync – run: ./asset compare <asset>)'));
+    console.log(C.y('(provisional: local answers; the canonical result is decided after synchronisation)'));
+
+    // czekamy, aż wszystkie osiągalne węzły mają ten sam stateHash (max ~10 s)
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const t0 = Date.now();
+    let synced = false;
+    while (Date.now() - t0 < 10000) {
+      const st = await Promise.all(NODES.map((n) => http(n, '/api/status').then((r) => r.data.stateHash, () => null)));
+      const live = st.filter((h) => h !== null);
+      if (live.length && live.every((h) => h === live[0])) { synced = true; break; }
+      await sleep(200);
+    }
+    if (!synced) console.log(C.r('WARNING: nodes did not converge to the same stateHash within 10 s – result below may not be final'));
+    else console.log(C.d(`(converged after ${Date.now() - t0} ms)`));
+
+    // wynik kanoniczny: właściciel na każdym węźle + zwycięzca i operacje SUPERSEDED
+    const ref = jobs[0].op?.body?.asset;
+    if (!ref) break;
+    console.log(C.b('\ncanonical result:'));
+    const views = [];
+    for (const n of NODES) {
+      try {
+        const { status, data } = await http(n, `/api/assets/${encodeURIComponent(ref)}`);
+        if (status === 200) { views.push({ n, data }); console.log(`  ${n}  owner=${C.b(data.ownerName)}  status=${data.status}  head=${short(data.head, 12)}`); }
+        else console.log(`  ${n}  ${C.y('(asset not known on this node)')}`);
+      } catch { console.log(`  ${n}  ${C.y('DOWN')}`); }
+    }
+    const a = views[0]?.data;
+    if (a) {
+      const raced = new Set(jobs.map((j) => opIdOf(j.op.body)));
+      const win = a.history.find((h) => raced.has(h.opId));
+      if (win) console.log(`  winner: ${short(win.opId, 16)}  ${win.type} → ${win.toName ?? '-'}`);
+      for (const c of a.conflicts.filter((c) => raced.has(c.opId))) {
+        console.log(C.y(`  superseded: ${c.opId.slice(0, 16)}  ${c.type} → ${c.to ?? '-'}: ${c.reason}`));
+      }
+      for (const j of jobs.filter((j) => !a.history.some((h) => h.opId === opIdOf(j.op.body)) && !a.conflicts.some((c) => c.opId === opIdOf(j.op.body)))) {
+        console.log(C.y(`  not in canonical state: ${short(opIdOf(j.op.body), 16)} (${j.file}) – rejected or not stored`));
+      }
+    }
     break;
   }
   case 'show':
