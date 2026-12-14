@@ -78,7 +78,7 @@
 <table id="assets"><thead><tr><th>Nazwa</th><th>Właściciel</th><th>Status</th><th>Wersja</th><th>ID</th></tr></thead><tbody></tbody></table>
 
 <h3 id="htitle">Historia (kliknij karnet)</h3>
-<table id="hist"><thead><tr><th>#</th><th>Operacja</th><th>Od</th><th>Do</th><th>Podpisał</th><th>opId</th></tr></thead><tbody></tbody></table>
+<table id="hist"><thead><tr><th>#</th><th>Operacja</th><th>ID karnetu</th><th>Od</th><th>Do</th><th>Podpisał</th><th>opId</th></tr></thead><tbody></tbody></table>
 <div id="conf"></div>
 
 <h3>Użytkownicy</h3>
@@ -347,7 +347,7 @@ async function tick() {
       if (x.id) {
         $('htitle').textContent = `Historia: ${x.label ?? x.id}`;
         $('hist').querySelector('tbody').innerHTML = x.history.map((h) =>
-          `<tr><td>${h.seq}</td><td>${h.type}</td><td>${esc(h.fromName)}</td><td>${esc(h.toName)}</td><td>${esc(h.signerName)}</td><td>${short(h.opId, 12)}</td></tr>`).join('');
+          `<tr><td>${h.seq}</td><td>${h.type}</td><td>${short(h.assetId ?? x.id, 8)}</td><td>${esc(h.fromName)}</td><td>${esc(h.toName)}</td><td>${esc(h.signerName)}</td><td>${short(h.opId, 12)}</td></tr>`).join('');
         $('conf').innerHTML = x.conflicts.length
           ? '<p class="warn">Odrzucone operacje (konflikt):<br>' + x.conflicts.map((c) => `${c.type} → ${esc(c.to)}: ${esc(c.reason)}`).join('<br>') + '</p>' : '';
       }
