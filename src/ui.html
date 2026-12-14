@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>GymPass</title>
 <style>
-  body { font: 14px Arial, sans-serif; margin: 20px; max-width: 900px; }
+  body { font: 14px Arial, sans-serif; margin: 20px; max-width: 980px; }
   h1 { font-size: 20px; margin: 0 0 6px; }
   h3 { margin: 18px 0 6px; }
   #meta { color: #666; font-size: 13px; }
@@ -16,58 +16,238 @@
   .ACTIVE { color: green; } .REDEEMED { color: gray; }
   .warn { color: red; }
   code { font-size: 12px; }
+  fieldset { border: 1px solid #ccc; margin: 0 0 10px; }
+  fieldset label { margin-right: 12px; }
+  select, input[type=text] { padding: 2px; }
+  button { margin-right: 6px; }
+  #log div { border-bottom: 1px solid #ddd; padding: 4px 0; font-size: 13px; }
+  .ok { color: green; font-weight: bold; } .bad { color: red; font-weight: bold; }
+  #prepared td { font-size: 13px; }
 </style>
 </head>
 <body>
 <h1 id="title">Węzeł</h1>
 <div id="meta"></div>
 
+<h3>Operacje</h3>
+<fieldset>
+  <legend>Portfele</legend>
+  Wczytaj pliki z katalogu <code>wallets/</code> (np. Alice.json, Bob.json, Issuer.json):
+  <input type="file" id="walletFiles" accept=".json" multiple>
+  <div id="walletInfo" style="font-size:13px;color:#666;margin-top:4px">Brak wczytanych portfeli. Klucze zostają tylko w tej karcie przeglądarki, węzeł dostaje wyłącznie podpis.</div>
+</fieldset>
+<fieldset>
+  <legend>Nowa operacja</legend>
+  <label>Typ <select id="opType"><option>ISSUE</option><option>TRANSFER</option><option>REDEEM</option></select></label>
+  <label id="assetBox">Karnet <select id="opAsset"></select></label>
+  <label id="labelBox">Etykieta <input type="text" id="opLabel" size="6" placeholder="A1"></label>
+  <label id="asBox">Jako <select id="opAs"></select></label>
+  <label id="toBox">Do <select id="opTo"></select></label>
+  <label>Podpis <select id="opSign"></select></label>
+  <label>Węzeł <select id="opNode"></select></label>
+  <br><br>
+  <button id="btnSend">Wyślij</button>
+  <button id="btnPrepare">Tylko przygotuj</button>
+</fieldset>
+
+<div id="preparedBox" style="display:none">
+  <b>Przygotowane operacje</b> (jeszcze niewysłane, np. do T13/T14)
+  <table id="prepared"><thead><tr><th>#</th><th>Operacja</th><th>opId</th><th></th></tr></thead><tbody></tbody></table>
+</div>
+
+<h3>Wyniki</h3>
+<div id="log"><div id="logEmpty" style="color:#666">Tu pojawi się wynik każdej wysłanej operacji.</div></div>
+
 <h3>Karnety</h3>
 <table id="assets"><thead><tr><th>Nazwa</th><th>Właściciel</th><th>Status</th><th>Wersja</th><th>ID</th></tr></thead><tbody></tbody></table>
 
 <h3 id="htitle">Historia (kliknij karnet)</h3>
-<table id="hist"><thead><tr><th>#</th><th>Operacja</th><th>Od</th><th>Do</th><th>Podpisał</th></tr></thead><tbody></tbody></table>
+<table id="hist"><thead><tr><th>#</th><th>Operacja</th><th>Od</th><th>Do</th><th>Podpisał</th><th>opId</th></tr></thead><tbody></tbody></table>
 <div id="conf"></div>
 
 <h3>Użytkownicy</h3>
 <table id="users"><thead><tr><th>Nazwa</th><th>Klucz publiczny</th></tr></thead><tbody></tbody></table>
 
 <script>
-let sel = null;
-const esc = (s) => String(s ?? '-').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-const short = (s, n = 10) => `<code>${String(s).slice(0, n)}</code>`;
+let sel = null, me = null, nodes = {}, users = [], assets = [];
+const wallets = {};      // name -> { publicKey, key: CryptoKey }  (tylko w pamięci karty)
+const prepared = [];     // przygotowane, niewysłane operacje
+const sentOps = [];      // wysłane operacje, do ponownego wysłania (T8)
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '-').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const short = (s, n = 10) => `<code>${esc(String(s ?? '').slice(0, n))}</code>`;
+const nodeUrl = (n) => `http://127.0.0.1:${nodes[n].port}`;
 async function j(p) { const r = await fetch(p); return r.json(); }
 
+// ---------- kryptografia (to samo co src/common.js, tylko w przeglądarce) ----------
+function canon(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+  return '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort()
+    .map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+}
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function opIdOf(body) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canon(body)));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function importPem(pem) {
+  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----|\s/g, '')), (c) => c.charCodeAt(0));
+  return crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign']);
+}
+async function sign(body, name) {
+  return b64(await crypto.subtle.sign('Ed25519', wallets[name].key, new TextEncoder().encode(canon(body))));
+}
+
+// ---------- portfele ----------
+$('walletFiles').onchange = async (e) => {
+  const errs = [];
+  for (const f of e.target.files) {
+    try {
+      const w = JSON.parse(await f.text());
+      wallets[w.name] = { publicKey: w.publicKey, key: await importPem(w.privateKeyPem) };
+    } catch (err) { errs.push(`${f.name}: ${err.message}`); }
+  }
+  e.target.value = '';
+  $('walletInfo').innerHTML = 'Wczytane: <b>' + (Object.keys(wallets).join(', ') || 'brak') + '</b>' +
+    (errs.length ? ` <span class="warn">błąd: ${esc(errs.join('; '))}</span>` : '');
+  fillSelects();
+};
+
+// ---------- formularz ----------
+function options(el, list, keep = true) {
+  const old = el.value;
+  el.innerHTML = list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  if (keep && list.some(([v]) => v === old)) el.value = old;
+}
+function fillSelects() {
+  const type = $('opType').value;
+  const names = Object.keys(wallets);
+  options($('opAs'), names.filter((n) => n !== 'Issuer').map((n) => [n, n]));
+  options($('opTo'), users.map((u) => [u.name, u.name]));
+  options($('opAsset'), assets.map((a) => [a.id, `${a.label ?? a.id.slice(0, 8)} (${a.ownerName}, ${a.status})`]));
+  const signDefault = type === 'ISSUE' ? 'Issuer' : $('opAs').value;
+  options($('opSign'), [['__own', `własny (${signDefault || '?'})`], ...names.map((n) => [n, `kluczem: ${n}`]), ['__none', 'bez podpisu']]);
+  options($('opNode'), Object.keys(nodes).map((n) => [n, n + (n === me ? ' (ten)' : '')]));
+  if (!$('opNode').dataset.init && me) { $('opNode').value = me; $('opNode').dataset.init = 1; }
+  $('assetBox').style.display = type === 'ISSUE' ? 'none' : '';
+  $('labelBox').style.display = type === 'ISSUE' ? '' : 'none';
+  $('asBox').style.display = type === 'ISSUE' ? 'none' : '';
+  $('toBox').style.display = type === 'REDEEM' ? 'none' : '';
+}
+$('opType').onchange = fillSelects;
+$('opAs').onchange = fillSelects;
+
+async function buildOp() {
+  const type = $('opType').value;
+  const userKey = (name) => users.find((u) => u.name === name)?.publicKey;
+  let body, signer;
+  if (type === 'ISSUE') {
+    if (!wallets.Issuer) throw new Error('do ISSUE wczytaj portfel Issuer.json');
+    signer = 'Issuer';
+    body = { type, asset: crypto.randomUUID(), label: $('opLabel').value.trim() || undefined, to: userKey($('opTo').value),
+      signer: wallets.Issuer.publicKey, ts: Date.now() };
+  } else {
+    signer = $('opAs').value;
+    if (!signer) throw new Error('wczytaj portfel użytkownika, który wykonuje operację');
+    const a = await j('/api/assets/' + encodeURIComponent($('opAsset').value));
+    if (!a.id) throw new Error('nie znaleziono karnetu');
+    body = { type, asset: a.id, prev: a.head, signer: wallets[signer].publicKey, ts: Date.now() };
+    if (type === 'TRANSFER') body.to = userKey($('opTo').value);
+  }
+  const how = $('opSign').value;
+  const op = { body };
+  if (how !== '__none') op.sig = await sign(body, how === '__own' ? signer : how);
+  const desc = type === 'ISSUE' ? `ISSUE ${body.label ?? ''} → ${$('opTo').value}`
+    : type === 'TRANSFER' ? `TRANSFER ${assetName(a => a.id === body.asset)}: ${signer} → ${$('opTo').value}`
+    : `REDEEM ${assetName(a => a.id === body.asset)} przez ${signer}`;
+  const sigNote = how === '__none' ? ' (bez podpisu)' : how !== '__own' && how !== signer ? ` (podpis: ${how})` : '';
+  return { op, desc: desc + sigNote, opId: await opIdOf(body) };
+}
+const assetName = (f) => { const a = assets.find(f); return a ? (a.label ?? a.id.slice(0, 8)) : '?'; };
+
+async function submit(item, node) {
+  let r;
+  try {
+    const res = await fetch(nodeUrl(node) + '/api/ops', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(item.op) });
+    r = await res.json();
+  } catch (e) { r = { result: 'FAILED', reason: `węzeł ${node} nieosiągalny` }; }
+  let state = '';
+  try {
+    const a = await (await fetch(nodeUrl(node) + '/api/assets/' + item.op.body.asset)).json();
+    if (a.id) state = `stan teraz: <b>${esc(a.ownerName)}</b>, <span class="${a.status}">${a.status}</span>`;
+  } catch {}
+  const ok = r.result === 'SUCCESS';
+  const extra = [r.reason, r.replicatedTo ? `zreplikowano do: ${r.replicatedTo}` : null].filter(Boolean).join(' – ');
+  const idx = sentOps.push(item) - 1;
+  const row = document.createElement('div');
+  row.innerHTML = `${new Date().toLocaleTimeString()} @${node}: ${esc(item.desc)} → <span class="${ok ? 'ok' : 'bad'}">${esc(r.result)}</span>` +
+    (extra ? ` ${esc(extra)}` : '') + (state ? ` | ${state}` : '') +
+    ` <button data-resend="${idx}" title="Wyślij dokładnie tę samą operację i podpis jeszcze raz">wyślij ponownie</button>`;
+  const log = $('log');
+  $('logEmpty')?.remove();
+  log.prepend(row);
+  sel = item.op.body.asset;
+  tick();
+}
+$('log').onclick = (e) => {
+  const i = e.target.dataset.resend;
+  if (i !== undefined) submit({ ...sentOps[i], desc: sentOps[i].desc.replace(/^(\(ponownie\) )?/, '(ponownie) ') }, $('opNode').value);
+};
+
+$('btnSend').onclick = async () => {
+  try { await submit(await buildOp(), $('opNode').value); } catch (e) { alert(e.message); }
+};
+$('btnPrepare').onclick = async () => {
+  try { prepared.push(await buildOp()); drawPrepared(); } catch (e) { alert(e.message); }
+};
+function drawPrepared() {
+  $('preparedBox').style.display = prepared.length ? '' : 'none';
+  const nodeBtns = (i) => Object.keys(nodes).map((n) => `<button data-p="${i}" data-n="${n}">wyślij do ${n}</button>`).join('');
+  $('prepared').querySelector('tbody').innerHTML = prepared.map((p, i) =>
+    `<tr><td>${i + 1}</td><td>${esc(p.desc)}</td><td>${short(p.opId, 12)}</td><td>${nodeBtns(i)}<button data-del="${i}">usuń</button></td></tr>`).join('');
+}
+$('prepared').onclick = (e) => {
+  const d = e.target.dataset;
+  if (d.del !== undefined) { prepared.splice(d.del, 1); drawPrepared(); }
+  if (d.p !== undefined) submit(prepared[d.p], d.n);
+};
+
+// ---------- podgląd stanu ----------
 async function tick() {
   try {
-    const [s, assets, users] = await Promise.all([j('/api/status'), j('/api/assets'), j('/api/users')]);
-    document.getElementById('title').textContent = `GymPass – węzeł ${s.node}`;
+    const [s, a, u] = await Promise.all([j('/api/status'), j('/api/assets'), j('/api/users')]);
+    me = s.node; assets = a; users = u;
+    $('title').textContent = `GymPass – węzeł ${s.node}`;
     document.title = `GymPass – węzeł ${s.node}`;
     const peers = Object.entries(s.peers).map(([k, v]) => `${k}: ${v}`).join(', ');
-    document.getElementById('meta').innerHTML =
+    $('meta').innerHTML =
       `Port ${s.port} | tryb: ${s.mode} | operacje: ${s.ops} | peery: ${peers || 'brak'}` +
       (s.blocked.length ? ` | <span class="warn">odcięty od: ${s.blocked}</span>` : '');
 
-    document.querySelector('#assets tbody').innerHTML = assets.map((a) =>
-      `<tr data-id="${a.id}" class="${a.id === sel ? 'sel' : ''}"><td>${esc(a.label)}</td><td>${esc(a.ownerName)}</td><td class="${a.status}">${a.status}</td><td>${a.seq}</td><td>${short(a.id, 8)}</td></tr>`).join('');
+    $('assets').querySelector('tbody').innerHTML = assets.map((x) =>
+      `<tr data-id="${x.id}" class="${x.id === sel ? 'sel' : ''}"><td>${esc(x.label)}</td><td>${esc(x.ownerName)}</td><td class="${x.status}">${x.status}</td><td>${x.seq}</td><td>${short(x.id, 8)}</td></tr>`).join('');
     document.querySelectorAll('#assets tr[data-id]').forEach((tr) => (tr.onclick = () => { sel = tr.dataset.id; tick(); }));
 
-    document.querySelector('#users tbody').innerHTML = users.map((u) =>
-      `<tr><td>${esc(u.name)}</td><td>${short(u.publicKey, 24)}…</td></tr>`).join('');
+    $('users').querySelector('tbody').innerHTML = users.map((x) =>
+      `<tr><td>${esc(x.name)}</td><td>${short(x.publicKey, 24)}…</td></tr>`).join('');
 
     if (sel) {
-      const a = await j('/api/assets/' + sel);
-      document.getElementById('htitle').textContent = `Historia: ${a.label ?? a.id}`;
-      document.querySelector('#hist tbody').innerHTML = a.history.map((h) =>
-        `<tr><td>${h.seq}</td><td>${h.type}</td><td>${esc(h.fromName)}</td><td>${esc(h.toName)}</td><td>${esc(h.signerName)}</td></tr>`).join('');
-      document.getElementById('conf').innerHTML = a.conflicts.length
-        ? '<p class="warn">Odrzucone operacje (konflikt):<br>' + a.conflicts.map((c) => `${c.type} → ${esc(c.to)}: ${esc(c.reason)}`).join('<br>') + '</p>' : '';
+      const x = await j('/api/assets/' + sel);
+      if (x.id) {
+        $('htitle').textContent = `Historia: ${x.label ?? x.id}`;
+        $('hist').querySelector('tbody').innerHTML = x.history.map((h) =>
+          `<tr><td>${h.seq}</td><td>${h.type}</td><td>${esc(h.fromName)}</td><td>${esc(h.toName)}</td><td>${esc(h.signerName)}</td><td>${short(h.opId, 12)}</td></tr>`).join('');
+        $('conf').innerHTML = x.conflicts.length
+          ? '<p class="warn">Odrzucone operacje (konflikt):<br>' + x.conflicts.map((c) => `${c.type} → ${esc(c.to)}: ${esc(c.reason)}`).join('<br>') + '</p>' : '';
+      }
     }
+    if (!document.activeElement || document.activeElement.tagName !== 'SELECT') fillSelects();
   } catch (e) {
-    document.getElementById('meta').innerHTML = '<span class="warn">Brak połączenia z węzłem</span>';
+    $('meta').innerHTML = '<span class="warn">Brak połączenia z węzłem</span>';
   }
 }
-tick(); setInterval(tick, 1000);
+(async () => { try { nodes = await j('/api/nodes'); } catch {} tick(); setInterval(tick, 1000); })();
 </script>
 </body>
 </html>

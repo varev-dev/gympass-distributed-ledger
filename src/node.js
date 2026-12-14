@@ -183,6 +183,12 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(fs.readFileSync(path.join(ROOT, 'src', 'ui.html')));
     }
+    if (p.startsWith('/api/')) { // panel WWW jednego węzła może wysyłać operacje także do pozostałych węzłów
+      res.setHeader('access-control-allow-origin', '*');
+      res.setHeader('access-control-allow-headers', 'content-type');
+      if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    }
+    if (p === '/api/nodes') return send(res, 200, cfg.nodes);
     if (p === '/api/status') return send(res, 200, statusObj());
     if (p === '/api/users') return send(res, 200, [...state.users.values()]);
     if (p === '/api/ops' && req.method === 'GET') return send(res, 200, [...ops.values()]);
