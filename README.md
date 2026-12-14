@@ -5,6 +5,11 @@ Rozproszony system zarządzania cyfrowymi aktywami. Aktywem jest **cyfrowy karne
 Projekt na *Kryptowaluty i technologie blockchain*. Realizuje **ścieżkę A** (własny system rozproszony).
 Cel to **5,0 (R1–R14)**.
 
+## Authors
+- Karolina Glaza [GitHub](https://github.com/kequel)
+- Patryk Przybysz [GitHub](https://github.com/TODO)
+- Kacper Doga [GitHub](https://github.com/TODO)
+
 Każdy karnet ma pola `uuid`, `owner`, `status: ACTIVE | REDEEMED`. Znaczenie operacji w tej domenie:
 
 | operacja | w domenie siłowni |
