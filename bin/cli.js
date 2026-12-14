@@ -223,9 +223,9 @@ switch (cmd) {
     const a = await getAsset(args[0]);
     if (JSON_OUT) { console.log(JSON.stringify(a)); break; }
     console.log(fmtAsset(a));
-    console.log(C.b('\n seq  type      from      to        opId (unique)                                                     signed by'));
+    console.log(C.b('\n seq  type      from      to        assetId   opId (unique)                                                     signed by'));
     for (const h of a.history) {
-      console.log(` ${String(h.seq).padEnd(4)} ${h.type.padEnd(9)} ${(h.fromName ?? '-').padEnd(9)} ${(h.toName ?? '-').padEnd(9)} ${h.opId}  ${h.signerName}`);
+      console.log(` ${String(h.seq).padEnd(4)} ${h.type.padEnd(9)} ${(h.fromName ?? '-').padEnd(9)} ${(h.toName ?? '-').padEnd(9)} ${short(h.assetId).padEnd(9)} ${h.opId}  ${h.signerName}`);
     }
     if (a.conflicts.length) {
       console.log(C.y('\n conflicting operations NOT in canonical state:'));
