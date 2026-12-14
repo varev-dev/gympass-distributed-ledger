@@ -4,7 +4,21 @@
 <meta charset="utf-8">
 <title>GymPass</title>
 <style>
-  body { font: 14px Arial, sans-serif; margin: 20px; max-width: 980px; }
+  body { font: 14px Arial, sans-serif; margin: 20px; }
+  #wrap { display: flex; gap: 24px; align-items: flex-start; }
+  #main { flex: 1; min-width: 0; max-width: 980px; }
+  #guide { width: 400px; flex-shrink: 0; position: sticky; top: 10px; max-height: calc(100vh - 20px); overflow-y: auto;
+    border-left: 1px solid #ccc; padding-left: 16px; font-size: 13px; }
+  #guide h2 { font-size: 16px; margin: 0 0 6px; }
+  #guide h4 { margin: 14px 0 4px; background: #eee; padding: 3px 6px; }
+  #guide ol { margin: 4px 0; padding-left: 20px; }
+  #guide li { margin: 3px 0; }
+  #guide .t { margin: 8px 0 2px; }
+  #guide .t label { font-weight: bold; cursor: pointer; }
+  #guide .exp { color: #555; margin: 2px 0 0 20px; }
+  #guide pre { background: #f4f4f4; padding: 4px 6px; margin: 3px 0; white-space: pre-wrap; font-size: 12px; }
+  #guide .done label { color: #999; text-decoration: line-through; }
+  @media (max-width: 1100px) { #wrap { display: block; } #guide { width: auto; position: static; max-height: none; border: 0; padding: 0; } }
   h1 { font-size: 20px; margin: 0 0 6px; }
   h3 { margin: 18px 0 6px; }
   #meta { color: #666; font-size: 13px; }
@@ -26,6 +40,8 @@
 </style>
 </head>
 <body>
+<div id="wrap">
+<div id="main">
 <h1 id="title">Węzeł</h1>
 <div id="meta"></div>
 
@@ -67,6 +83,100 @@
 
 <h3>Użytkownicy</h3>
 <table id="users"><thead><tr><th>Nazwa</th><th>Klucz publiczny</th></tr></thead><tbody></tbody></table>
+
+</div>
+<div id="guide">
+<h2>Scenariusz prezentacji T1–T14</h2>
+<div>Polecenia terminalowe wpisuj w <b>Git Bash</b> w katalogu repo. Odhaczone kroki zapamiętują się w tej przeglądarce. <a href="#" id="guideReset">wyczyść</a></div>
+
+<h4>0. Przed oceną</h4>
+<div class="t"><label><input type="checkbox"> Czysty stan i 3 węzły</label></div>
+<pre>./cluster reset
+./cluster start
+./asset user create Alice
+./asset user create Bob
+./asset user create Charlie
+./cluster status</pre>
+<div class="exp">Oczekiwane: 3× UP, ten sam stateHash.</div>
+<div class="t"><label><input type="checkbox"> Otwórz panele węzłów</label></div>
+<div class="exp">Karty 127.0.0.1:7001, :7002 i :7003. W tej karcie (A) wczytaj portfele z <code>wallets/</code>: Issuer, Alice, Bob, Charlie.</div>
+
+<h4>Poziom 3,0</h4>
+<div class="t"><label><input type="checkbox"> T1. Utworzenie aktywa</label></div>
+<ol><li>Typ ISSUE, Etykieta <b>A1</b>, Do <b>Alice</b> → Wyślij.</li></ol>
+<div class="exp">Oczekiwane: SUCCESS; w tabeli Karnety A1 = Alice, ACTIVE, z unikalnym ID.</div>
+
+<div class="t"><label><input type="checkbox"> T2. Odczyt właściciela</label></div>
+<ol><li>Kliknij A1 w tabeli Karnety i pokaż kolumnę Właściciel.</li><li>Opcjonalnie w terminalu: <code>./asset owner A1</code></li></ol>
+<div class="exp">Oczekiwane: Alice.</div>
+
+<div class="t"><label><input type="checkbox"> T3. Transfer właściciela</label></div>
+<ol><li>TRANSFER, karnet A1, Jako <b>Alice</b>, Do <b>Bob</b>, podpis własny → Wyślij.</li></ol>
+<div class="exp">Oczekiwane: SUCCESS, zreplikowano do A,B,C; stan Bob, ACTIVE.</div>
+
+<div class="t"><label><input type="checkbox"> T4. Transfer przez innego użytkownika</label></div>
+<ol><li>TRANSFER, A1, Jako <b>Charlie</b>, Do <b>Charlie</b> → Wyślij.</li></ol>
+<div class="exp">Oczekiwane: REJECTED NOT_OWNER; stan nadal Bob, ACTIVE.</div>
+
+<div class="t"><label><input type="checkbox"> T5. Wykorzystanie</label></div>
+<ol><li>REDEEM, A1, Jako <b>Bob</b> → Wyślij.</li></ol>
+<div class="exp">Oczekiwane: SUCCESS; Bob, REDEEMED.</div>
+
+<div class="t"><label><input type="checkbox"> T6. Ponowne wykorzystanie i transfer</label></div>
+<ol><li>REDEEM, A1, Jako Bob → Wyślij.</li><li>TRANSFER, A1, Jako Bob, Do Charlie → Wyślij.</li></ol>
+<div class="exp">Oczekiwane: oba REJECTED ASSET_REDEEMED; stan Bob, REDEEMED.</div>
+
+<h4>Poziom 3,5</h4>
+<div class="t"><label><input type="checkbox"> T7. Autoryzacja kryptograficzna</label></div>
+<ol>
+<li>ISSUE, Etykieta <b>A2</b>, Do Alice → Wyślij.</li>
+<li>Pokaż klucz po stronie użytkownika: plik <code>wallets/Alice.json</code> wczytany tylko w przeglądarce. W terminalu:
+<pre>grep -rl "PRIVATE KEY" data/ || echo "brak kluczy w danych węzłów"</pre></li>
+<li>Pokaż weryfikację w kodzie: <code>src/common.js</code> funkcja <code>verifySignature</code> oraz <code>src/ledger.js</code> funkcje <code>checkAuthenticity</code> i <code>stepError</code>.</li>
+<li>TRANSFER A2, Jako Alice, Do Bob, Podpis <b>bez podpisu</b> → Wyślij. Oczekiwane: REJECTED MISSING_SIGNATURE.</li>
+<li>To samo z Podpis <b>kluczem: Charlie</b>. Oczekiwane: REJECTED INVALID_SIGNATURE.</li>
+<li>To samo z Podpis <b>własny (Alice)</b>. Oczekiwane: SUCCESS, Bob.</li>
+</ol>
+<div class="exp">Po każdej nieudanej próbie stan to nadal Alice.</div>
+
+<div class="t"><label><input type="checkbox"> T8. Ponowne użycie autoryzacji</label></div>
+<ol><li>W Wynikach przy udanym transferze A2 kliknij <b>wyślij ponownie</b>. Wysyła dokładnie tę samą operację i ten sam podpis.</li><li>Zmień Węzeł na C i kliknij to samo jeszcze raz.</li></ol>
+<div class="exp">Oczekiwane: REJECTED DUPLICATE_REPLAY; A2 = Bob; w Historii jeden TRANSFER.</div>
+
+<h4>Poziom 4,0</h4>
+<div class="t"><label><input type="checkbox"> T9. Historia</label></div>
+<ol><li>ISSUE <b>A3</b> → Alice.</li><li>TRANSFER A3 Alice → Bob.</li><li>TRANSFER A3 Bob → Charlie.</li><li>REDEEM A3 jako Charlie.</li><li>Kliknij A3 w Karnetach i pokaż Historię.</li></ol>
+<div class="exp">Oczekiwane: 4 wpisy ISSUE, TRANSFER, TRANSFER, REDEEM z polami od, do, podpisał, opId; stan Charlie, REDEEMED.</div>
+
+<div class="t"><label><input type="checkbox"> T10. Niezależna weryfikacja</label></div>
+<ol><li>Zapisz stan A3 z panelu (Charlie, REDEEMED).</li><li>Zamknij karty z panelami, a w terminalu zatrzymaj węzły i uruchom weryfikator:
+<pre>./cluster stop
+./verify data/A data/B data/C --asset A3</pre></li><li>Potem: <code>./cluster start</code> i otwórz panele ponownie.</li></ol>
+<div class="exp">Oczekiwane: ALL 3 SOURCES AGREE: Charlie REDEEMED. Osobny program, który czyta surowe pliki i sam sprawdza podpisy. Nie korzysta z API.</div>
+
+<h4>Poziom 4,5</h4>
+<div class="t"><label><input type="checkbox"> T11. Replikacja stanu</label></div>
+<ol><li>Węzeł <b>A</b>: ISSUE <b>A4</b> → Alice, potem TRANSFER A4 Alice → Bob.</li><li>Otwórz karty :7002 (B) i :7003 (C) i pokaż A4.</li><li>W terminalu: <code>./asset compare A4</code> i <code>ls data/*/ops.jsonl</code></li></ol>
+<div class="exp">Oczekiwane: B i C pokazują Bob, ACTIVE; CONSISTENT across A,B,C; każdy węzeł ma własny plik.</div>
+
+<div class="t"><label><input type="checkbox"> T12. Awaria węzła i powrót</label></div>
+<ol><li>W terminalu: <code>./cluster stop A</code>. Karta A pokaże „Brak połączenia”.</li><li>Pracuj w karcie <b>B</b> (:7002), tam też wczytaj portfele. TRANSFER A4 Bob → Charlie, Węzeł B → Wyślij.</li><li>Pokaż A4 w karcie C: Charlie, ACTIVE.</li><li><code>./cluster start A</code>, odczekaj 2 s, odśwież kartę A.</li><li><code>./asset compare A4</code></li></ol>
+<div class="exp">Oczekiwane: SUCCESS mimo awarii (B,C); po restarcie A sam ma Charlie, ACTIVE; CONSISTENT.</div>
+
+<h4>Poziom 5,0</h4>
+<div class="t"><label><input type="checkbox"> T13. Konfliktujące operacje</label></div>
+<ol><li>ISSUE <b>A5</b> → Alice.</li><li>TRANSFER A5, Jako Alice, Do Bob → <b>Tylko przygotuj</b>.</li><li>TRANSFER A5, Jako Alice, Do Charlie → <b>Tylko przygotuj</b>. Obie operacje mają ten sam stan początkowy.</li><li>W „Przygotowanych”: operacja 1 → <b>wyślij do A</b>, operacja 2 → <b>wyślij do B</b>.</li><li>Pokaż Historię A5 i <code>./asset compare A5</code>.</li></ol>
+<div class="exp">Oczekiwane: pierwsza SUCCESS, druga REJECTED CONFLICT_STALE_STATE; wszystkie węzły mają tego samego właściciela. Reguła w <code>src/ledger.js</code> (computeState): przy jednoczesnych operacjach wygrywa mniejszy opId.</div>
+
+<div class="t"><label><input type="checkbox"> T14. Partycja i zbieżność</label></div>
+<ol><li>ISSUE <b>A6</b> → Alice (świeży stan „A5 → Alice”, bo A5 jest już zużyte).</li><li>Przygotuj dwie operacje: A6 Alice → Bob i A6 Alice → Charlie („Tylko przygotuj”).</li><li>W terminalu: <code>./cluster partition "A|B,C"</code>. W panelu pojawi się „odcięty od”.</li><li>Operacja Bob → <b>wyślij do A</b>. Oczekiwane: REJECTED NO_QUORUM.</li><li>Operacja Charlie → <b>wyślij do B</b>. Oczekiwane: SUCCESS (B,C).</li><li><code>./asset compare A6</code>: chwilowo DIVERGENT.</li><li><code>./cluster heal</code>, odczekaj 2 s, potem <code>./asset compare A6</code></li></ol>
+<div class="exp">Oczekiwane: CONSISTENT, wszędzie Charlie, bez ręcznej ingerencji.</div>
+<div class="exp">Jeśli prowadzący zapyta „a gdy obie strony przyjmą zapis?”: <code>./cluster mode ap</code>, powtórz kroki z nowym karnetem A7 (obie operacje dostaną SUCCESS), potem heal. Wygrywa mniejszy opId, druga operacja jest SUPERSEDED. Na koniec <code>./cluster mode cp</code>.</div>
+
+<h4>Koniec</h4>
+<pre>./cluster stop</pre>
+</div>
+</div>
 
 <script>
 let sel = null, me = null, nodes = {}, users = [], assets = [];
@@ -247,6 +357,16 @@ async function tick() {
     $('meta').innerHTML = '<span class="warn">Brak połączenia z węzłem</span>';
   }
 }
+// odhaczanie kroków scenariusza (zapamiętane w przeglądarce)
+document.querySelectorAll('#guide .t input').forEach((cb, i) => {
+  const key = 'gympass-step-' + i, row = cb.closest('.t');
+  cb.checked = localStorage.getItem(key) === '1'; row.classList.toggle('done', cb.checked);
+  cb.onchange = () => { localStorage.setItem(key, cb.checked ? '1' : '0'); row.classList.toggle('done', cb.checked); };
+});
+$('guideReset').onclick = (e) => {
+  e.preventDefault();
+  document.querySelectorAll('#guide .t input').forEach((cb, i) => { cb.checked = false; cb.closest('.t').classList.remove('done'); localStorage.removeItem('gympass-step-' + i); });
+};
 (async () => { try { nodes = await j('/api/nodes'); } catch {} tick(); setInterval(tick, 1000); })();
 </script>
 </body>
