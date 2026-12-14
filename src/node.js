@@ -37,10 +37,23 @@ const log = (...m) => console.log(new Date().toISOString().slice(11, 23), `[${ID
 // ---------- trwały stan ----------
 const ops = new Map();
 if (fs.existsSync(OPS_FILE)) {
-  for (const line of fs.readFileSync(OPS_FILE, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    const op = JSON.parse(line);
+  let bad = 0;
+  fs.readFileSync(OPS_FILE, 'utf8').split('\n').forEach((line, i) => {
+    if (!line.trim()) return;
+    let op;
+    try { op = JSON.parse(line); } catch {
+      bad++; log(`WARNING: skipping corrupt line ${i + 1} in ops.jsonl`);
+      return;
+    }
     if (!checkSchema(op) && !checkAuthenticity(op)) ops.set(opIdOf(op.body), op);
+  });
+  // np. ostatnia linia urwana po kill -9 w trakcie zapisu: przepisujemy plik bez uszkodzonych linii,
+  // żeby kolejny appendFileSync nie skleił się z urwanym fragmentem
+  if (bad) {
+    const tmp = OPS_FILE + '.tmp';
+    fs.writeFileSync(tmp, [...ops.values()].map((op) => JSON.stringify(op) + '\n').join(''));
+    fs.renameSync(tmp, OPS_FILE);
+    log(`rewrote ops.jsonl: removed ${bad} corrupt line(s), kept ${ops.size} op(s)`);
   }
 }
 let state = computeState(ops, genesis);
