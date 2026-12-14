@@ -154,6 +154,9 @@ http.createServer(async (req, res) => {
         return send(res, 200, { stored: n });
       }
     }
+    if (p.startsWith('/admin/') && req.headers['x-cluster-token'] !== node.clusterToken) {
+      return send(res, 403, { error: 'bad cluster token' });
+    }
     if (p === '/admin/net' && req.method === 'POST') {
       blocked = new Set((await readJson(req)).blocked ?? []);
       log(blocked.size ? `NETWORK PARTITION: no link to ${[...blocked]}` : 'network healed: links to all peers');

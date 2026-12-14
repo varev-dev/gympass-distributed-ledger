@@ -30,8 +30,10 @@ function pidOf(n) {
 async function getStatus(n) {
   try { const r = await fetch(`${url(n)}/api/status`, { signal: AbortSignal.timeout(800) }); return await r.json(); } catch { return null; }
 }
+// token klastra (ten sam we wszystkich data/X/node.json) – wymagany przez /admin/* i /peer/*
+const clusterToken = (n) => JSON.parse(fs.readFileSync(path.join(DATA_DIR, n, 'node.json'), 'utf8')).clusterToken;
 async function post(n, p, body) {
-  const r = await fetch(`${url(n)}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+  const r = await fetch(`${url(n)}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-cluster-token': clusterToken(n) },
     body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
   return r.json();
 }
